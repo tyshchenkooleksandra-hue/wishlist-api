@@ -1,0 +1,147 @@
+# Увесь стек однією командою (з теки wishlist-api):
+#   cp .env.example .env      # заповнити POSTGRES_PASSWORD і SECRET_KEY
+#   docker compose up -d --build
+# UI збирається з сусіднього клону: ../wishlist-ui
+# Режим розробки (бонус 1): docker compose --profile dev watch
+
+name: wishlist
+
+# Змінні API спільні для робочого й dev-сервісу. Без пароля й ключа compose не стартує (:?).
+x-api-env: &api-env
+  DB_USER: ${POSTGRES_USER:?задайте POSTGRES_USER у .env}
+  DB_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD у .env}
+  DB_NAME: ${POSTGRES_DB:?задайте POSTGRES_DB у .env}
+  DB_HOST: postgres
+  DB_SSLMODE: disable
+  REDIS_URL: redis://redis:6379
+  SECRET_KEY: ${SECRET_KEY:?задайте SECRET_KEY у .env}
+  ALGORITHM: HS256
+
+x-api-healthcheck: &api-healthcheck
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+  interval: 10s
+  timeout: 5s
+  retries: 5
+  start_period: 15s
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?задайте POSTGRES_USER у .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD у .env}
+      POSTGRES_DB: ${POSTGRES_DB:?задайте POSTGRES_DB у .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # $$ — щоб змінну підставив shell у контейнері, а не compose
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # ports немає: база доступна лише всередині мережі compose
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # ports немає: кеш доступний лише всередині мережі compose
+
+  api:
+    build: .
+    image: wishlist-api:local
+    restart: unless-stopped
+    environment:
+      <<: *api-env
+      ALLOWED_ORIGINS: http://localhost:${UI_PORT:-8080}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *api-healthcheck
+
+  ui:
+    build:
+      context: ../wishlist-ui
+      args:
+        # Адресу API вшиває збірка: її використовує браузер на вашій машині, тому localhost
+        VITE_API_BASE: http://localhost:${API_PORT:-8000}
+    image: wishlist-ui:local
+    restart: unless-stopped
+    ports:
+      - "${UI_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------- Режим розробки (бонус 1): docker compose --profile dev watch ----------
+
+  api-dev:
+    profiles: [dev]
+    build: .
+    image: wishlist-api:dev
+    restart: unless-stopped
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    environment:
+      <<: *api-env
+      ALLOWED_ORIGINS: http://localhost:5173
+    ports:
+      - "8001:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck: *api-healthcheck
+    develop:
+      watch:
+        # Зміна коду — файл копіюється в контейнер, uvicorn --reload перезапускає застосунок
+        - action: sync
+          path: .
+          target: /app
+          ignore: [.venv/, .git/, tests/, __pycache__/, requirements.txt]
+        # Зміна залежностей — образ перезбирається
+        - action: rebuild
+          path: requirements.txt
+
+  ui-dev:
+    profiles: [dev]
+    image: node:24-alpine
+    restart: unless-stopped
+    working_dir: /app
+    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
+    environment:
+      # Vite dev server читає змінні під час роботи — тут, на відміну від робочого образу, це працює
+      VITE_API_BASE: http://localhost:8001
+    volumes:
+      - ../wishlist-ui:/app
+      # node_modules — в окремому томі, а не з диска Windows: залежності ставляться під Linux
+      - ui_node_modules:/app/node_modules
+    ports:
+      - "5173:5173"
+    depends_on:
+      api-dev:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5173/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+volumes:
+  pgdata:
+  ui_node_modules:

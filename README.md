@@ -29,7 +29,8 @@ cd wishlist-api
 make docker-up
 
 # Or
-docker-compose up -d
+cp .env.example .env   # fill POSTGRES_PASSWORD and SECRET_KEY
+docker compose up -d --build
 ```
 
 ### Option 2: Run locally
@@ -155,19 +156,19 @@ run:
 
 # Run with Docker
 docker-up:
-	docker-compose up -d
+	docker compose up -d
 
 # Stop Docker
 docker-down:
-	docker-compose down
+	docker compose down
 
 # View logs
 logs:
-	docker-compose logs -f api
+	docker compose logs -f api
 
 # Clean Docker
 clean:
-	docker-compose down -v
+	docker compose down -v
 	docker system prune -f
 
 # Create migration
