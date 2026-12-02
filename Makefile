@@ -5,13 +5,13 @@
 # Run locally
 # python run.py
 # Run with Docker
-# docker-compose up -d
+# docker compose up -d
 # Stop Docker
-# docker-compose down
+# docker compose down
 # View logs
-# docker-compose logs -f api
+# docker compose logs -f api
 # Clean Docker
-# docker-compose down -v
+# docker compose down -v
 # docker system prune -f
 # Create migration
 # alembic revision --autogenerate -m "$(name)"

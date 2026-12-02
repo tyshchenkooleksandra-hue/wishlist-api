@@ -6,6 +6,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+    # Тег версії (v1.0.0) — реліз образу з тегами 1.0.0, 1.0, 1, latest.
+    tags: ['v*']
 
 # Конвеєру потрібно лише читати код.
 permissions:
@@ -99,5 +101,94 @@ jobs:
           path: |
             coverage.xml
             htmlcov/
+          retention-days: 14
+          if-no-files-found: warn
+
+  # ---------- Лабораторна 5: образ у GitHub Container Registry ----------
+  image:
+    name: Build image (docker)
+    # Образ збирається лише з коду, що пройшов перевірки.
+    needs: [lint, test]
+    runs-on: ubuntu-24.04
+    # Права розширюються лише для цієї задачі: писати пакети в GHCR.
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # QEMU емулює arm64 на машині amd64 — для багатоархітектурного образу (бонус 3).
+      - uses: docker/setup-qemu-action@v4.4.0
+      - uses: docker/setup-buildx-action@v4.4.1
+      # У pull request нічого не публікуємо, тож і вхід у реєстр не потрібен.
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Теги: main -> sha-<commit> і main; тег v1.2.3 -> 1.2.3, 1.2, 1, latest.
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+      - name: Build and push
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          # У PR — лише перевірка, що образ збирається (швидко, одна архітектура);
+          # у main і тегах — amd64 + arm64 під одним тегом.
+          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # Бонус 2: сканування образу на вразливості. Не блокує конвеєр — лише звіт.
+  scan:
+    name: Scan image (trivy)
+    needs: [lint, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: docker/setup-buildx-action@v4.4.1
+      - name: Build image for scan
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          load: true
+          tags: wishlist-api:scan
+          cache-from: type=gha
+      - name: Run Trivy
+        # Дія закріплена за SHA коміту v0.36.0: тег можна переписати, коміт — ні.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: v0.77.0
+          image-ref: wishlist-api:scan
+          severity: CRITICAL,HIGH
+          ignore-unfixed: false
+          format: table
+          output: trivy-report.txt
+          # 0 — знахідки не валять збірку
+          exit-code: "0"
+      - name: Show report
+        if: always()
+        run: cat trivy-report.txt || true
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: trivy-report
+          path: trivy-report.txt
           retention-days: 14
           if-no-files-found: warn
