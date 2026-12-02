@@ -1,65 +1,39 @@
-# Python cache
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-*.db
+# Усе, що не потрібне для роботи застосунку або не має потрапити в образ.
 
-# Virtual environments
+# Історія й налаштування репозиторію
+.git
+.github
+.gitignore
+
+# Секрети: .env ніколи не потрапляє в образ — конфігурація лише через змінні середовища
 .env
+.env.*
+
+# Віртуальне оточення й кеші Python
 .venv
 venv/
-ENV/
-env/
-
-# Alembic cache
-alembic/*.pyc
-alembic/__pycache__/
-alembic/versions/__pycache__/
-
-# Logs
-*.log
-
-# Build / distribution
-dist/
-build/
-*.egg-info/
-.eggs/
-
-# Tests / Coverage
-.coverage
+__pycache__/
+*.py[cod]
 .pytest_cache/
-htmlcov/
+.ruff_cache/
+
+# Тести й звіти про покриття — у робочому образі не потрібні
+tests/
+.coverage
+.coveragerc
 coverage.xml
-.tox/
+htmlcov/
+pytest.ini
 
-# Type checker
-.mypy_cache/
-.dmypy.json
-dmypy.json
+# Інструменти розробки: лінтер, make-цілі, dev-залежності
+ruff.toml
+Makefile
+requirements-dev.txt
 
-# Git / VCS
-.git/
-.gitignore
-.gitattributes
-
-# IDE / Editor
-.vscode/
-.idea/
-*.swp
-*.swo
-*.iml
-.DS_Store
-
-# Documentation
-*.md
+# Документація й файли збірки
 docs/
-README.md
-
-# CI/CD
-.github/
-.gitlab-ci.yml
-
-# Other
-*.sqlite
-*.sqlite3
+*.md
+Dockerfile
+.dockerignore
+compose*.yaml
+*.log
