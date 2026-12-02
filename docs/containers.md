@@ -157,7 +157,18 @@ $ docker compose exec postgres psql -U wishlist -d wishlist -c "SELECT id, email
 - `Build image (docker)` додано до обов'язкових перевірок ruleset гілки main.
 - Пакет `wishlist-api` зроблено публічним, реліз — [v1.0.0](https://github.com/tyshchenkooleksandra-hue/wishlist-api/releases/tag/v1.0.0).
 
-<!-- REGISTRY-PROOF -->
+![Пакет wishlist-api у GHCR: Public, теги main / sha-2311c64 і latest / 1 / 1.0 / 1.0.0](assets/04-ghcr-package.jpg)
+
+Завантаження без входу в реєстр:
+
+```text
+$ docker logout ghcr.io
+$ docker pull ghcr.io/tyshchenkooleksandra-hue/wishlist-api:1.0.0
+1.0.0: Pulling from tyshchenkooleksandra-hue/wishlist-api
+Digest: sha256:3356a1e7b66edca076f4d96016fa8b019f27d2c84ac287ba483f2cc94f019c7e
+Status: Downloaded newer image for ghcr.io/tyshchenkooleksandra-hue/wishlist-api:1.0.0
+ghcr.io/tyshchenkooleksandra-hue/wishlist-api:1.0.0
+```
 
 ## 4. Діагностика: «сервіс піднявся, але недоступний»
 
@@ -222,7 +233,29 @@ docker compose --profile dev watch
 - Тут `VITE_API_BASE` задано як `environment`, і це працює: dev server читає змінні під час роботи,
   на відміну від робочого образу, де адреса вшита під час збірки.
 
-<!-- DEV-PROOF -->
+Перевірка (`docker compose --profile dev watch`):
+
+```text
+$ curl -s localhost:8001/health
+{"status":"healthy","redis":"healthy","timestamp":"2026-12-02T05:18:23.135162"}
+
+# у main.py до відповіді /health додано поле "mode": "dev-watch"
+Syncing service "api-dev" after 2 changes were detected
+api-dev-1  | WARNING:  StatReload detected changes in 'main.py'. Reloading...
+api-dev-1  | INFO:     Application startup complete.
+
+$ curl -s localhost:8001/health
+{"status":"healthy","mode":"dev-watch","redis":"healthy","timestamp":"2026-12-02T05:18:29.570336"}
+
+# у requirements.txt додано рядок
+Rebuilding service(s) ["api-dev"] after changes were detected...
+ Image wishlist-api:dev Built
+ Container wishlist-api-dev-1 Recreated
+ Container wishlist-api-dev-1 Started
+```
+
+Зміна коду з'являється за кілька секунд без перезбирання образу; зміна залежностей перезбирає образ
+і перестворює контейнер. Обидві тестові правки після перевірки скасовано.
 
 ## Бонус 2. Сканування образу (Trivy)
 
@@ -230,11 +263,39 @@ docker compose --profile dev watch
 `exit-code: "0"` — знахідки не зупиняють конвеєр; звіт зберігається артефактом `trivy-report`.
 Дія закріплена за SHA коміту, а не за тегом.
 
-<!-- TRIVY-PROOF -->
+Результат для `wishlist-api` (артефакт `trivy-report` у запуску CI):
+
+```text
+wishlist-api:scan (debian 13.8)
+Total: 54 (HIGH: 54, CRITICAL: 0)
+
+Python (python-pkg)
+Total: 31 (HIGH: 28, CRITICAL: 3)
+```
+
+**Звідки знахідки:** переважно із застарілих закріплених версій Python-залежностей у `requirements.txt`
+(python-jose 3.3.0, anyio 3.7.1, starlette 0.27.0, python-multipart 0.0.6 — для більшості вже є виправлені версії),
+решта — системні пакети базового образу Debian (util-linux, openssl, ncurses), здебільшого ще без виправлень.
+Для `wishlist-ui` усі 30 знахідок — у пакетах Alpine базового образу nginx (nginx, musl, openssl, curl), усі вже виправлені в новіших версіях.
 
 ## Бонус 3. Багатоархітектурний образ
 
 На push у main і тегах образ збирається для `linux/amd64` і `linux/arm64` (QEMU + buildx)
 і публікується під одним тегом — Docker сам обирає потрібну архітектуру.
 
-<!-- MULTIARCH-PROOF -->
+```text
+$ docker buildx imagetools inspect ghcr.io/tyshchenkooleksandra-hue/wishlist-api:1.0.0
+Name:      ghcr.io/tyshchenkooleksandra-hue/wishlist-api:1.0.0
+MediaType: application/vnd.oci.image.index.v1+json
+Manifests:
+  Name:        ghcr.io/tyshchenkooleksandra-hue/wishlist-api:1.0.0@sha256:334228d30459582763e94947e9658450197c10efa18c4dc46753b0497143383e
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/amd64
+
+  Name:        ghcr.io/tyshchenkooleksandra-hue/wishlist-api:1.0.0@sha256:4342b5a6a8021abb9a3a2d5f64a28f856bcd808beecdbb7e42cb64e13e8f4034
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/arm64
+```
+
+Під тегом `1.0.0` лежить індекс (`image.index`) з двома образами: `linux/amd64` і `linux/arm64`.
+Ще два записи `unknown/unknown` — це атестації збірки (provenance), які buildx додає автоматично.
